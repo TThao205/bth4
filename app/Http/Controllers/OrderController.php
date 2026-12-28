@@ -58,136 +58,28 @@ class OrderController extends Controller
 
     // =========================================
     // 3. POST /api/orders
-    // Tạo đơn hàng mới và kiểm tra tồn kho
+// Tạo đơn hàng mới, sản phẩm sẽ được thêm riêng qua API order_items
     // =========================================
     public function store(Request $request)
-    {
-        // Kiểm tra dữ liệu đầu vào
-        $validated = $request->validate([
-            'customer_name' => 'required|string|max:255',
-            'customer_email' => 'required|email|max:255',
-            'items' => 'required|array|min:1',
-            'items.*.product_id' => 'required|integer|min:1|distinct',
-            'items.*.quantity' => 'required|integer|min:1',
-        ]);
+{
+    $validated = $request->validate([
+        'customer_name' => 'required|string|max:255',
+        'customer_email' => 'required|email|max:255',
+    ]);
 
-        $preparedItems = [];
+    $order = Order::create([
+        'customer_name' => $validated['customer_name'],
+        'customer_email' => $validated['customer_email'],
+        'total_amount' => 0,
+        'status' => 'pending',
+    ]);
 
-        // Lấy thông tin sản phẩm từ Product Service
-        foreach ($validated['items'] as $item) {
-
-            try {
-                $product = $this->productService->findById(
-                    (int) $item['product_id']
-                );
-
-            } catch (ConnectionException $e) {
-
-                return response()->json([
-                    'status' => 'error',
-                    'message' => 'Không thể kết nối Product Service'
-                ], 503);
-
-            } catch (RequestException | UnexpectedValueException $e) {
-
-                return response()->json([
-                    'status' => 'error',
-                    'message' => 'Product Service trả về dữ liệu lỗi'
-                ], 502);
-            }
-
-            // Kiểm tra sản phẩm có tồn tại không
-            if (!$product) {
-                return response()->json([
-                    'status' => 'error',
-                    'message' => 'Sản phẩm ID ' .
-                        $item['product_id'] . ' không tồn tại'
-                ], 422);
-            }
-
-            // Kiểm tra dữ liệu nhận được từ Product Service
-            if (
-                !isset(
-                    $product['id'],
-                    $product['name'],
-                    $product['price'],
-                    $product['quantity']
-                ) ||
-                !is_numeric($product['price']) ||
-                !is_numeric($product['quantity'])
-            ) {
-                return response()->json([
-                    'status' => 'error',
-                    'message' => 'Thông tin sản phẩm không hợp lệ'
-                ], 502);
-            }
-
-            $requestedQuantity = (int) $item['quantity'];
-            $availableQuantity = (int) $product['quantity'];
-
-            // Kiểm tra tồn kho
-            if ($availableQuantity < $requestedQuantity) {
-                return response()->json([
-                    'status' => 'error',
-                    'message' => 'Sản phẩm không đủ số lượng tồn kho',
-                    'product_name' => $product['name'],
-                    'available_quantity' => $availableQuantity,
-                    'requested_quantity' => $requestedQuantity
-                ], 422);
-            }
-
-            // Lấy giá từ Product Service
-            $unitPrice = (float) $product['price'];
-
-            $totalPrice = round(
-                $unitPrice * $requestedQuantity,
-                2
-            );
-
-            // Chuẩn bị dữ liệu chi tiết đơn hàng
-            $preparedItems[] = [
-                'product_id' => $product['id'],
-                'product_name' => $product['name'],
-                'quantity' => $requestedQuantity,
-                'unit_price' => $unitPrice,
-                'total_price' => $totalPrice,
-            ];
-        }
-
-        // Tính tổng tiền đơn hàng
-        $totalAmount = round(
-            array_sum(
-                array_column($preparedItems, 'total_price')
-            ),
-            2
-        );
-
-        // Lưu đơn hàng và chi tiết vào database
-        $order = DB::transaction(function () use (
-            $validated,
-            $preparedItems,
-            $totalAmount
-        ) {
-            $order = Order::create([
-                'customer_name' => $validated['customer_name'],
-                'customer_email' => $validated['customer_email'],
-                'total_amount' => $totalAmount,
-                'status' => 'pending',
-            ]);
-
-            foreach ($preparedItems as $item) {
-                $order->items()->create($item);
-            }
-
-            return $order->load('items');
-        });
-
-        return response()->json([
-            'status' => 'success',
-            'message' => 'Tạo đơn hàng thành công',
-            'data' => $order
-        ], 201);
-    }
+    return response()->json([
+        'status' => 'success',
+        'message' => 'Tạo đơn hàng thành công',
+        'data' => $order->load('items'),
+    ], 201);
+}
 
     // =========================================
     // 4. PUT /api/orders/{id}
